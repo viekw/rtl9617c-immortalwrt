@@ -1,0 +1,97 @@
+name: Build TYFZA1 Minimal BTF FTTR
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: false
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          swap-storage: false
+
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential binutils bzip2 clang lld llvm dwarves \
+            flex bison gawk gettext git libncurses-dev libssl-dev libelf-dev libglib2.0-dev \
+            python3 python3-pyelftools python3-ply python3-docutils rsync unzip patch \
+            pkg-config subversion swig texinfo uglifyjs upx-ucl wget curl xz-utils zlib1g-dev \
+            zstd file ccache libmpc-dev libmpfr-dev libgmp-dev libtool automake autoconf \
+            help2man intltool xmlto xxd mkisofs
+
+      - name: Cache ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: tyfza1-immortalwrt
+
+      - name: Cache downloads
+        uses: actions/cache@v4
+        with:
+          path: dl
+          key: dl-${{ github.run_id }}
+          restore-keys: dl-
+
+      - name: Update feeds
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+          # 可选: ./feeds/rtl9617c/apply-luci-patches.sh
+
+      - name: Configure .config
+        run: |
+          cat > seed.config <<'EOF'
+          CONFIG_TARGET_rtl9617c=y
+          CONFIG_TARGET_rtl9617c_generic=y
+          CONFIG_TARGET_rtl9617c_generic_DEVICE_tianyi_tyfza1_2p5g=y
+          CONFIG_DEVEL=y
+          CONFIG_KERNEL_DEBUG_INFO=y
+          CONFIG_KERNEL_DEBUG_INFO_BTF=y
+          CONFIG_KERNEL_CGROUPS=y
+          CONFIG_KERNEL_CGROUP_BPF=y
+          CONFIG_KERNEL_NET_NS=y
+          CONFIG_KERNEL_XDP_SOCKETS=y
+          CONFIG_KERNEL_FUNCTION_TRACER=y
+          CONFIG_KERNEL_DYNAMIC_FTRACE=y
+          CONFIG_BPF_TOOLCHAIN_HOST=y
+          CONFIG_PACKAGE_kmod-nft-queue=y
+          CONFIG_PACKAGE_kmod-veth=y
+          CONFIG_PACKAGE_kmod-tun=y
+          # CONFIG_PACKAGE_luci is not set
+          CONFIG_PACKAGE_luci-light=y
+          CONFIG_PACKAGE_luci-app-firewall=y
+          # CONFIG_PACKAGE_luci-app-package-manager is not set
+          CONFIG_PACKAGE_luci-app-rtl9617c-pon=y
+          CONFIG_PACKAGE_luci-app-fttr=y
+          CONFIG_PACKAGE_luci-app-wol=y
+          CONFIG_PACKAGE_etherwake=y
+          CONFIG_PACKAGE_openwrt-fttr=y
+          EOF
+          cp seed.config .config
+          make defconfig
+          echo "===== key options ====="
+          grep -E 'DEVICE_tianyi_tyfza1|KERNEL_DEBUG_INFO_BTF|KERNEL_CGROUP|PACKAGE_luci-app-fttr|PACKAGE_luci-app-rtl9617c-pon|PACKAGE_luci-light' .config
+
+      - name: Build
+        run: make -j"$(nproc)" V=s 2>&1 | tee build.log
+
+      - name: Upload artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tyfza1-immortalwrt
+          path: |
+            bin/targets/rtl9617c/generic/
+            build.log
+            .config
