@@ -58,6 +58,7 @@ jobs:
           CONFIG_DEVEL=y
           CONFIG_KERNEL_DEBUG_INFO=y
           CONFIG_KERNEL_DEBUG_INFO_BTF=y
+          # CONFIG_KERNEL_DEBUG_INFO_REDUCED is not set
           CONFIG_KERNEL_CGROUPS=y
           CONFIG_KERNEL_CGROUP_BPF=y
           CONFIG_KERNEL_NET_NS=y
@@ -81,10 +82,23 @@ jobs:
           cp seed.config .config
           make defconfig
           echo "===== key options ====="
-          grep -E 'DEVICE_tianyi_tyfza1|KERNEL_DEBUG_INFO_BTF|KERNEL_CGROUP|PACKAGE_luci-app-fttr|PACKAGE_luci-app-rtl9617c-pon|PACKAGE_luci-light' .config
+          grep -E 'DEVICE_tianyi_tyfza1|KERNEL_DEBUG_INFO|KERNEL_CGROUP|PACKAGE_luci-app-fttr|PACKAGE_luci-app-rtl9617c-pon|PACKAGE_luci-light' .config
 
       - name: Build
-        run: make -j"$(nproc)" V=s 2>&1 | tee build.log
+        run: |
+          set -o pipefail
+          make -j"$(nproc)" V=s 2>&1 | tee build.log
+
+      - name: Verify BTF and image size
+        run: |
+          KCFG=$(find build_dir -path '*/linux-rtl9617c_generic/linux-6.18.*/.config' | head -1)
+          [ -n "$KCFG" ] || { echo "kernel .config not found"; exit 1; }
+          echo "kernel config: $KCFG"
+          grep -E '^CONFIG_DEBUG_INFO_BTF=y|^# CONFIG_DEBUG_INFO_REDUCED is not set' "$KCFG" || { echo "BTF config missing"; exit 1; }
+          readelf -S "$(dirname "$KCFG")/vmlinux.unstripped" | grep -q '\.BTF' || { echo "no .BTF section"; exit 1; }
+          IMG="$(dirname "$KCFG")/arch/arm64/boot/Image"
+          s=$(stat -c %s "$IMG"); echo "Image bytes=$s (limit 16777216)"; [ "$s" -lt 16777216 ] || { echo "Image too large for U-Boot window"; exit 1; }
+          for f in bin/targets/rtl9617c/generic/*.itb; do t=$(stat -c %s "$f"); echo "$t $f (limit 50331648)"; [ "$t" -lt 50331648 ] || { echo "itb too large"; exit 1; }; done
 
       - name: Upload artifact
         if: always()
